@@ -1,0 +1,22 @@
+{
+  "name": "equipment-rental-server",
+  "version": "1.0.0",
+  "description": "REST API server for the Equipment Rental Platform",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "keywords": [
+    "equipment-rental",
+    "express",
+    "mongodb",
+    "api"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  }
+}
