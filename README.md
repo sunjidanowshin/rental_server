@@ -14,12 +14,13 @@ admin/owner dashboards.
 - Node.js (>= 18)
 - Express.js
 - MongoDB (official `mongodb` driver)
-- JSON Web Tokens (JWT)
+- BetterAuth (client-side auth provider) + JWT plugin
+- JOSE (`jose`) for JWKS verification
 - Vercel (deployment)
 
 ## Key Features
 
-- JWT-based authentication with role-based access control (Customer, Owner, Admin)
+- JWT-based authentication with role-based access control (Customer/Renter, Owner, Admin)
 - Equipment listing with search, filtering, sorting, and availability checks
 - Booking and rental management with Stripe payments
 - Customer favorites and profile management
@@ -28,12 +29,62 @@ admin/owner dashboards.
 - Dashboard analytics for admins and equipment owners
 - Shared error handling and configurable CORS for the client application
 
+## Authentication Architecture
+
+BetterAuth runs in the Next.js client and owns registration, login, Google sign-in, and the JWT
+plugin. This Express server never handles passwords; it only verifies the JWTs BetterAuth issues.
+
+1. BetterAuth signs a short-lived JWT with its asymmetric private key (EdDSA by default).
+2. Express verifies the `Authorization: Bearer <token>` value against BetterAuth's public JWKS
+   endpoint, so the signing secret never leaves the auth service.
+3. Express then loads the user from the shared MongoDB `user` collection and uses the stored
+   `role` for authorization, so role changes apply immediately.
+
+### Client Requirements
+
+The client's BetterAuth config must enable the JWT plugin and define the `role` field:
+
+```js
+import { betterAuth } from "better-auth";
+import { jwt } from "better-auth/plugins";
+
+export const auth = betterAuth({
+  // ...database, baseURL, secret, emailAndPassword...
+  user: {
+    additionalFields: {
+      role: {
+        type: "string",
+        required: false,
+        defaultValue: "customer",
+        input: false,
+      },
+    },
+  },
+  plugins: [jwt()],
+});
+```
+
+After sign-in, the client sends the BetterAuth JWT to this API:
+
+```js
+const { data } = await authClient.token();
+
+await fetch(`${process.env.NEXT_PUBLIC_API_URL}/users/me`, {
+  headers: { Authorization: `Bearer ${data.token}` },
+});
+```
+
+`BETTER_AUTH_URL` in this server must match the client's `BETTER_AUTH_URL`, because BetterAuth uses
+it as the JWT issuer and audience. If the client uses a custom BetterAuth base path, set
+`BETTER_AUTH_JWKS_URL` explicitly.
+
 ## Getting Started
 
 ### Prerequisites
 
 - Node.js 18 or newer
 - A MongoDB database (local or MongoDB Atlas)
+- The client's BetterAuth instance configured with the JWT plugin
 
 ### Installation
 
@@ -51,13 +102,33 @@ cp .env.example .env
 
 Then fill in the values in `.env`:
 
-| Variable      | Description                                                       |
-| ------------- | ----------------------------------------------------------------- |
-| `PORT`        | Port the server listens on locally (default: `5000`)              |
-| `MONGODB_URI` | MongoDB connection string, including the database name            |
-| `CLIENT_URL`  | Allowed client origin for CORS (comma-separate multiple origins)  |
+| Variable               | Description                                                            |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `PORT`                 | Port the server listens on locally (default: `5000`)                   |
+| `MONGODB_URI`          | MongoDB connection string, including the database name (`rental_db`)   |
+| `CLIENT_URL`           | Allowed client origin for CORS (comma-separate multiple origins)       |
+| `BETTER_AUTH_URL`      | BetterAuth client URL; also used as the JWT issuer and audience        |
+| `BETTER_AUTH_JWKS_URL` | Optional JWKS override (default: `<BETTER_AUTH_URL>/api/auth/jwks`)    |
+| `ADMIN_NAME`           | Display name used by the admin seed script                             |
+| `ADMIN_EMAIL`          | Email used by the admin seed script                                    |
+| `ADMIN_PASSWORD`       | Optional admin password; when empty a random one is generated          |
 
 `http://localhost:3000` is always allowed so the local client can talk to the API.
+
+### Seed an Admin User
+
+```bash
+npm run seed:admin
+```
+
+The script:
+
+- creates (or promotes) the `ADMIN_EMAIL` user with the `admin` role,
+- creates a BetterAuth-compatible `credential` account so email/password login works,
+- gives every existing user without a role the default `customer` role,
+- prints the admin email and password (or generates one if `ADMIN_PASSWORD` is empty).
+
+Treat the printed password like a secret and store it in the submission form, not in the repository.
 
 ### Run Locally
 
@@ -75,21 +146,55 @@ Runs the server without file watching (used in production).
 
 ## API
 
-| Method | Endpoint | Description                  |
-| ------ | -------- | ---------------------------- |
-| GET    | `/`      | Health check — `Server running` |
+All protected routes expect a BetterAuth JWT:
+
+```http
+Authorization: Bearer <better-auth-jwt>
+```
+
+| Method  | Endpoint            | Access                | Description                                  |
+| ------- | ------------------- | --------------------- | -------------------------------------------- |
+| `GET`   | `/`                 | Public                | Health check — `Server running`              |
+| `GET`   | `/users/me`         | Authenticated user    | Current user's profile                       |
+| `GET`   | `/users`            | Admin                 | List all users                               |
+| `PATCH` | `/users/:id/role`   | Admin                 | Change a user's role (`customer`, `owner`, `admin`) |
+
+Role middleware is exported from `src/middleware/auth.js`:
+
+- `verifyToken` — validates the BetterAuth JWT and loads the current user
+- `verifyRenter` — requires the `customer` role
+- `verifyOwner` — requires the `owner` role
+- `verifyAdmin` — requires the `admin` role
+
+Example:
+
+```js
+router.get("/my-rentals", verifyToken, verifyRenter, handler);
+```
+
+Admins cannot remove their own admin role, which prevents accidentally locking the last admin out.
 
 ## Project Structure
 
 ```text
 rental_server/
-├── index.js              # Application entry point
+├── index.js                    # Application entry point
+├── scripts/
+│   └── seedAdmin.js            # Creates/promotes the admin user
 ├── src/
-│   ├── app.js            # Express app, CORS, middleware, routes
-│   └── config/
-│       └── db.js         # MongoDB connection and helpers
-├── .env.example          # Required environment variables (safe to commit)
-├── vercel.json           # Vercel deployment configuration
+│   ├── app.js                  # Express app, CORS, middleware, routes
+│   ├── config/
+│   │   ├── betterAuth.js       # BetterAuth JWKS + JWT verification
+│   │   └── db.js               # MongoDB connection and helpers
+│   ├── middleware/
+│   │   └── auth.js             # verifyToken and role middleware
+│   ├── routes/
+│   │   └── users.js            # /users routes
+│   └── utils/
+│       ├── password.js         # BetterAuth-compatible password hashing
+│       └── users.js            # Role helpers and safe user serializer
+├── .env.example                # Required environment variables (safe to commit)
+├── vercel.json                 # Vercel deployment configuration
 └── package.json
 ```
 
@@ -97,20 +202,26 @@ rental_server/
 
 1. Push this repository to GitHub.
 2. Import the repository into Vercel.
-3. Add `MONGODB_URI` and `CLIENT_URL` in **Project Settings → Environment Variables**.
+3. Add `MONGODB_URI`, `CLIENT_URL`, `BETTER_AUTH_URL`, and `BETTER_AUTH_JWKS_URL` (if needed) in
+   **Project Settings → Environment Variables**.
 4. Deploy. `vercel.json` routes all requests to the Express entry point.
+
+`index.js` exports the Express app for Vercel and only calls `listen()` when run directly. MongoDB
+connections are cached per serverless instance, and environment variables are read from the
+Vercel runtime just like `.env` locally.
 
 > Never commit `.env` or real credentials. Only `.env.example` belongs in version control.
 
 ## npm Packages
 
-| Package        | Purpose                                              |
-| -------------- | ---------------------------------------------------- |
-| `express`      | HTTP server and routing                              |
-| `cors`         | Cross-origin resource sharing for the client app     |
-| `dotenv`       | Loads environment variables from `.env`              |
-| `mongodb`      | Official MongoDB driver                              |
-| `jsonwebtoken` | Creates and verifies JWT access tokens               |
+| Package        | Purpose                                                          |
+| -------------- | ---------------------------------------------------------------- |
+| `express`      | HTTP server and routing                                          |
+| `cors`         | Cross-origin resource sharing for the client app                 |
+| `dotenv`       | Loads environment variables from `.env`                          |
+| `mongodb`      | Official MongoDB driver                                          |
+| `jsonwebtoken` | JWT utilities available for app-issued tokens                    |
+| `jose`         | Verifies BetterAuth JWTs using its remote JWKS                   |
 
 ## Related Repository
 
