@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 
 const { connectDB } = require('./config/db');
+const usersRouter = require('./routes/users');
 
 const app = express();
 
@@ -42,14 +43,24 @@ app.get('/', (req, res) => {
   res.send('Server running');
 });
 
+app.use('/users', usersRouter);
+
+app.use((req, res) => {
+  res.status(404).json({ message: 'Route not found' });
+});
+
 app.use((err, req, res, next) => {
   console.error(err);
 
-  const status = err.message.includes('not allowed by CORS') ? 403 : 500;
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ message: 'Invalid JSON body' });
+  }
 
-  res.status(status).json({
-    message: status === 403 ? err.message : 'Internal server error',
-  });
+  if (err.message?.includes('not allowed by CORS')) {
+    return res.status(403).json({ message: err.message });
+  }
+
+  return res.status(500).json({ message: 'Internal server error' });
 });
 
 module.exports = app;
