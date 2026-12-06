@@ -50,8 +50,6 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(err);
-
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ message: 'Invalid JSON body' });
   }
@@ -60,6 +58,7 @@ app.use((err, req, res, next) => {
     return res.status(403).json({ message: err.message });
   }
 
+  console.error(err);
   return res.status(500).json({ message: 'Internal server error' });
 });
 

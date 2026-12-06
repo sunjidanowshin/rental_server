@@ -29,7 +29,11 @@ const verifyToken = async (req, res, next) => {
 
   try {
     await connectDB();
+  } catch (error) {
+    return next(error);
+  }
 
+  try {
     const payload = await verifyAuthToken(token);
 
     if (typeof payload.sub !== 'string' || !ObjectId.isValid(payload.sub)) {

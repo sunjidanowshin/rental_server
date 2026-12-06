@@ -14,8 +14,8 @@ const seedAdmin = async () => {
   const users = db.collection('user');
   const accounts = db.collection('account');
 
-  const name = (process.env.ADMIN_NAME || 'Platform Admin').trim();
-  const email = (process.env.ADMIN_EMAIL || 'admin@rentgear.com').trim().toLowerCase();
+  const name = (process.env.ADMIN_NAME || '').trim() || 'Platform Admin';
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase() || 'admin@rentgear.com';
   const configuredPassword = (process.env.ADMIN_PASSWORD || '').trim();
   const password = configuredPassword || generatedPassword();
 
