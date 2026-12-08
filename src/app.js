@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 
 const { connectDB } = require('./config/db');
+const bookingsRouter = require('./routes/bookings');
 const equipmentRouter = require('./routes/equipment');
 const favoritesRouter = require('./routes/favorites');
 const usersRouter = require('./routes/users');
@@ -48,6 +49,7 @@ app.get('/', (req, res) => {
 app.use('/users', usersRouter);
 app.use('/equipment', equipmentRouter);
 app.use('/favorites', favoritesRouter);
+app.use('/bookings', bookingsRouter);
 
 app.use((req, res) => {
   res.status(404).json({ message: 'Route not found' });
