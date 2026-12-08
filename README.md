@@ -112,6 +112,9 @@ Then fill in the values in `.env`:
 | `ADMIN_NAME`           | Display name used by the admin seed script                             |
 | `ADMIN_EMAIL`          | Email used by the admin seed script                                    |
 | `ADMIN_PASSWORD`       | Optional admin password; when empty a random one is generated          |
+| `OWNER_NAME`           | Display name used by the equipment seed script                         |
+| `OWNER_EMAIL`          | Email used by the equipment seed script                                |
+| `OWNER_PASSWORD`       | Optional owner password; when empty a random one is generated          |
 
 `http://localhost:3000` is always allowed so the local client can talk to the API.
 
@@ -129,6 +132,20 @@ The script:
 - prints the admin email and password (or generates one if `ADMIN_PASSWORD` is empty).
 
 Treat the printed password like a secret and store it in the submission form, not in the repository.
+
+### Seed Equipment
+
+```bash
+npm run seed:equipment
+```
+
+The script:
+
+- creates (or promotes) the `OWNER_EMAIL` user with the `owner` role,
+- inserts 12 approved equipment items across all six categories, using real Unsplash image URLs,
+- assigns every seeded item to the demo owner,
+- replaces previously seeded items on each run, so it is safe to re-run,
+- prints the owner email and password (or generates one if `OWNER_PASSWORD` is empty).
 
 ### Run Locally
 
@@ -158,6 +175,27 @@ Authorization: Bearer <better-auth-jwt>
 | `GET`   | `/users/me`         | Authenticated user    | Current user's profile                       |
 | `GET`   | `/users`            | Admin                 | List all users                               |
 | `PATCH` | `/users/:id/role`   | Admin                 | Change a user's role (`customer`, `owner`, `admin`) |
+| `GET`   | `/equipment`        | Public                | Approved equipment with search, filters, and sorting |
+| `GET`   | `/equipment/featured` | Public              | Six most recently approved items             |
+| `GET`   | `/equipment/:id`    | Public / owner / admin | Equipment details; pending items are visible only to their owner and admins |
+| `POST`  | `/equipment`        | Owner                 | Create equipment (starts as `pending`)       |
+| `PATCH` | `/equipment/:id`    | Owner of item / Admin | Update equipment details                     |
+| `PATCH` | `/equipment/:id/status` | Admin             | Approve or reject equipment                  |
+| `DELETE`| `/equipment/:id`    | Owner of item / Admin | Delete equipment                             |
+
+`GET /equipment` query parameters:
+
+| Parameter    | Values                                              | Description                                   |
+| ------------ | --------------------------------------------------- | --------------------------------------------- |
+| `search`     | text (alias: `q`)                                   | Case-insensitive match on name or location    |
+| `category`   | one of the six categories                           | Filter by category                            |
+| `rentalType` | `daily`, `weekly`, `monthly`                        | Filter by rental period                       |
+| `minPrice`   | number                                              | Minimum rental price                          |
+| `maxPrice`   | number                                              | Maximum rental price                          |
+| `available`  | `true` / `false` (alias: `availability`)            | Only available or unavailable items           |
+| `sort`       | `recent`, `price_asc`, `price_desc`                 | Recently added, price low to high, or price high to low |
+
+All filtering and sorting run in MongoDB; the client only sends query parameters.
 
 Role middleware is exported from `src/middleware/auth.js`:
 
@@ -180,7 +218,8 @@ Admins cannot remove their own admin role, which prevents accidentally locking t
 rental_server/
 ├── index.js                    # Application entry point
 ├── scripts/
-│   └── seedAdmin.js            # Creates/promotes the admin user
+│   ├── seedAdmin.js            # Creates/promotes the admin user
+│   └── seedEquipment.js        # Seeds 12 approved demo equipment items
 ├── src/
 │   ├── app.js                  # Express app, CORS, middleware, routes
 │   ├── config/
@@ -189,9 +228,13 @@ rental_server/
 │   ├── middleware/
 │   │   └── auth.js             # verifyToken and role middleware
 │   ├── routes/
+│   │   ├── equipment.js        # /equipment routes
 │   │   └── users.js            # /users routes
 │   └── utils/
+│       ├── equipment.js        # Validation, search/filter/sort, serializer
+│       ├── httpError.js        # HTTP error helper
 │       ├── password.js         # BetterAuth-compatible password hashing
+│       ├── seedUsers.js        # Shared seed user creation
 │       └── users.js            # Role helpers and safe user serializer
 ├── .env.example                # Required environment variables (safe to commit)
 ├── vercel.json                 # Vercel deployment configuration
