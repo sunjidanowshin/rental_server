@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 
 const { connectDB } = require('./config/db');
+const equipmentRouter = require('./routes/equipment');
 const usersRouter = require('./routes/users');
 
 const app = express();
@@ -44,6 +45,7 @@ app.get('/', (req, res) => {
 });
 
 app.use('/users', usersRouter);
+app.use('/equipment', equipmentRouter);
 
 app.use((req, res) => {
   res.status(404).json({ message: 'Route not found' });
@@ -56,6 +58,10 @@ app.use((err, req, res, next) => {
 
   if (err.message?.includes('not allowed by CORS')) {
     return res.status(403).json({ message: err.message });
+  }
+
+  if (err.expose && Number.isInteger(err.statusCode)) {
+    return res.status(err.statusCode).json({ message: err.message });
   }
 
   console.error(err);

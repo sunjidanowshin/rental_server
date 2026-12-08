@@ -62,6 +62,18 @@ const verifyToken = async (req, res, next) => {
   }
 };
 
+/**
+ * Attach req.user when a token is present, but allow anonymous requests.
+ * Used by public detail routes that show extra data to owners/admins.
+ */
+const verifyTokenOptional = (req, res, next) => {
+  if (!req.headers.authorization) {
+    return next();
+  }
+
+  return verifyToken(req, res, next);
+};
+
 const requireRole = (role) => (req, res, next) => {
   if (!req.user) {
     return res.status(401).json({ message: 'Authentication required' });
@@ -81,6 +93,7 @@ const verifyAdmin = requireRole('admin');
 
 module.exports = {
   verifyToken,
+  verifyTokenOptional,
   verifyRenter,
   verifyOwner,
   verifyAdmin,
