@@ -182,6 +182,13 @@ Authorization: Bearer <better-auth-jwt>
 | `PATCH` | `/equipment/:id`    | Owner of item / Admin | Update equipment details                     |
 | `PATCH` | `/equipment/:id/status` | Admin             | Approve or reject equipment                  |
 | `DELETE`| `/equipment/:id`    | Owner of item / Admin | Delete equipment                             |
+| `POST`  | `/favorites`        | Customer              | Add approved equipment to favorites          |
+| `GET`   | `/favorites`        | Customer              | List own favorites with equipment details    |
+| `DELETE`| `/favorites/:equipmentId` | Customer        | Remove an equipment item from favorites      |
+| `POST`  | `/bookings`         | Customer              | Create a booking with `paymentStatus: pending` |
+| `GET`   | `/bookings/my`      | Customer              | Current customer's bookings                  |
+| `GET`   | `/bookings/owner`   | Owner                 | Bookings for the current owner's equipment   |
+| `GET`   | `/bookings`         | Admin                 | All bookings                                 |
 
 `GET /equipment` query parameters:
 
@@ -196,6 +203,34 @@ Authorization: Bearer <better-auth-jwt>
 | `sort`       | `recent`, `price_asc`, `price_desc`                 | Recently added, price low to high, or price high to low |
 
 All filtering and sorting run in MongoDB; the client only sends query parameters.
+
+### Booking Pricing and Availability
+
+`POST /bookings` accepts:
+
+```json
+{
+  "equipmentId": "…",
+  "rentalStartDate": "2027-01-10",
+  "rentalEndDate": "2027-01-12",
+  "requiredQuantity": 1,
+  "contactNumber": "+1 512 555 0100",
+  "deliveryAddress": "100 Congress Ave, Austin, TX",
+  "additionalNotes": "Please deliver before 9am."
+}
+```
+
+The server:
+
+- rejects invalid dates, non-positive quantities, and end dates before the start date,
+- only allows approved equipment,
+- checks the requested quantity against `availableQuantity`,
+- checks overlapping bookings (`pending`, `confirmed`, or `active`) so the same stock is not double-booked,
+- charges per started rental unit: one day for `daily`, seven days for `weekly`, or 30 days for `monthly`, with a minimum of one day,
+- calculates `totalAmount = rentalPrice × rentalUnits × requiredQuantity`,
+- stores customer, owner, and equipment snapshots and starts with `paymentStatus: "pending"` and `bookingStatus: "pending"`.
+
+Favorites are unique per customer and equipment item. Only approved equipment can be favorited.
 
 Role middleware is exported from `src/middleware/auth.js`:
 
@@ -228,9 +263,12 @@ rental_server/
 │   ├── middleware/
 │   │   └── auth.js             # verifyToken and role middleware
 │   ├── routes/
+│   │   ├── bookings.js         # /bookings routes
 │   │   ├── equipment.js        # /equipment routes
+│   │   ├── favorites.js        # /favorites routes
 │   │   └── users.js            # /users routes
 │   └── utils/
+│       ├── booking.js          # Booking validation, pricing, serializer
 │       ├── equipment.js        # Validation, search/filter/sort, serializer
 │       ├── httpError.js        # HTTP error helper
 │       ├── password.js         # BetterAuth-compatible password hashing
