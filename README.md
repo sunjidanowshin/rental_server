@@ -16,6 +16,7 @@ admin/owner dashboards.
 - MongoDB (official `mongodb` driver)
 - BetterAuth (client-side auth provider) + JWT plugin
 - JOSE (`jose`) for JWKS verification
+- Stripe Checkout for payments
 - Vercel (deployment)
 
 ## Key Features
@@ -115,6 +116,8 @@ Then fill in the values in `.env`:
 | `OWNER_NAME`           | Display name used by the equipment seed script                         |
 | `OWNER_EMAIL`          | Email used by the equipment seed script                                |
 | `OWNER_PASSWORD`       | Optional owner password; when empty a random one is generated          |
+| `STRIPE_SECRET_KEY`    | Stripe secret key used to create and verify Checkout sessions           |
+| `STRIPE_CURRENCY`      | Optional three-letter currency code for Checkout (default: `usd`)       |
 
 `http://localhost:3000` is always allowed so the local client can talk to the API.
 
@@ -126,7 +129,7 @@ npm run seed:admin
 
 The script:
 
-- creates (or promotes) the `ADMIN_EMAIL` user with the `admin` role,
+- creates (or promotes) `admin@rentgear.com` by default, or `ADMIN_EMAIL` when set, with the `admin` role,
 - creates a BetterAuth-compatible `credential` account so email/password login works,
 - gives every existing user without a role the default `customer` role,
 - prints the admin email and password (or generates one if `ADMIN_PASSWORD` is empty).
@@ -173,10 +176,13 @@ Authorization: Bearer <better-auth-jwt>
 | ------- | ------------------- | --------------------- | -------------------------------------------- |
 | `GET`   | `/`                 | Public                | Health check — `Server running`              |
 | `GET`   | `/users/me`         | Authenticated user    | Current user's profile                       |
+| `PATCH` | `/users/me`         | Authenticated user    | Update name, photo, phone, or address        |
 | `GET`   | `/users`            | Admin                 | List all users                               |
 | `PATCH` | `/users/:id/role`   | Admin                 | Change a user's role (`customer`, `owner`, `admin`) |
 | `GET`   | `/equipment`        | Public                | Approved equipment with search, filters, and sorting |
 | `GET`   | `/equipment/featured` | Public              | Six most recently approved items             |
+| `GET`   | `/equipment/my`     | Owner                 | All of the owner's equipment, including pending/rejected |
+| `GET`   | `/equipment/all`    | Admin                 | Every equipment item; optional `?status=pending` |
 | `GET`   | `/equipment/:id`    | Public / owner / admin | Equipment details; pending items are visible only to their owner and admins |
 | `POST`  | `/equipment`        | Owner                 | Create equipment (starts as `pending`)       |
 | `PATCH` | `/equipment/:id`    | Owner of item / Admin | Update equipment details                     |
@@ -186,15 +192,19 @@ Authorization: Bearer <better-auth-jwt>
 | `GET`   | `/favorites`        | Customer              | List own favorites with equipment details    |
 | `DELETE`| `/favorites/:equipmentId` | Customer        | Remove an equipment item from favorites      |
 | `POST`  | `/bookings`         | Customer              | Create a booking with `paymentStatus: pending` |
+| `POST`  | `/bookings/checkout` | Customer             | Create a booking and a Stripe Checkout session |
+| `GET`   | `/bookings/confirm` | Customer              | Confirm a paid Stripe session; marks the booking paid |
 | `GET`   | `/bookings/my`      | Customer              | Current customer's bookings                  |
 | `GET`   | `/bookings/owner`   | Owner                 | Bookings for the current owner's equipment   |
 | `GET`   | `/bookings`         | Admin                 | All bookings                                 |
+| `GET`   | `/analytics/admin`  | Admin                 | Platform totals and monthly booking statistics |
+| `GET`   | `/analytics/owner`  | Owner                 | Owner equipment totals and monthly earnings  |
 
 `GET /equipment` query parameters:
 
 | Parameter    | Values                                              | Description                                   |
 | ------------ | --------------------------------------------------- | --------------------------------------------- |
-| `search`     | text (alias: `q`)                                   | Case-insensitive match on name or location    |
+| `search`     | text (alias: `q`)                                   | Case-insensitive match on name, location, or category |
 | `category`   | one of the six categories                           | Filter by category                            |
 | `rentalType` | `daily`, `weekly`, `monthly`                        | Filter by rental period                       |
 | `minPrice`   | number                                              | Minimum rental price                          |
@@ -232,6 +242,22 @@ The server:
 
 Favorites are unique per customer and equipment item. Only approved equipment can be favorited.
 
+### Stripe Checkout
+
+Set `STRIPE_SECRET_KEY` in the server environment and optionally `STRIPE_CURRENCY` (default `usd`).
+
+1. `POST /bookings/checkout` accepts the same body as `POST /bookings`. It validates availability,
+   calculates the total, creates a pending booking, and opens a Stripe Checkout session.
+2. The response contains the booking plus `sessionId`, `url`, and `checkoutUrl`.
+3. Stripe redirects to `<CLIENT_URL>/payment/success?session_id={CHECKOUT_SESSION_ID}` after payment,
+   or `<CLIENT_URL>/payment/cancel?booking_id=<id>` when the customer cancels.
+4. The success page calls `GET /bookings/confirm?session_id=<id>` with the customer's JWT. The server
+   verifies the session with Stripe, marks the booking `paymentStatus: "paid"` and
+   `bookingStatus: "confirmed"`, and upserts the transaction into the `payments` collection.
+5. Confirming the same session twice is safe; the payment is stored once per Stripe session.
+
+If Stripe session creation fails, the temporary pending booking is removed so it does not hold stock.
+
 Role middleware is exported from `src/middleware/auth.js`:
 
 - `verifyToken` — validates the BetterAuth JWT and loads the current user
@@ -259,14 +285,18 @@ rental_server/
 │   ├── app.js                  # Express app, CORS, middleware, routes
 │   ├── config/
 │   │   ├── betterAuth.js       # BetterAuth JWKS + JWT verification
-│   │   └── db.js               # MongoDB connection and helpers
+│   │   ├── db.js               # Cached MongoDB client and helpers
+│   │   └── stripe.js           # Lazy Stripe client + currency config
 │   ├── middleware/
 │   │   └── auth.js             # verifyToken and role middleware
 │   ├── routes/
-│   │   ├── bookings.js         # /bookings routes
+│   │   ├── analytics.js        # /analytics routes
+│   │   ├── bookings.js         # /bookings + Stripe checkout routes
 │   │   ├── equipment.js        # /equipment routes
 │   │   ├── favorites.js        # /favorites routes
 │   │   └── users.js            # /users routes
+│   ├── services/
+│   │   └── bookings.js         # Shared booking validation and creation
 │   └── utils/
 │       ├── booking.js          # Booking validation, pricing, serializer
 │       ├── equipment.js        # Validation, search/filter/sort, serializer
@@ -283,13 +313,15 @@ rental_server/
 
 1. Push this repository to GitHub.
 2. Import the repository into Vercel.
-3. Add `MONGODB_URI`, `CLIENT_URL`, `BETTER_AUTH_URL`, and `BETTER_AUTH_JWKS_URL` (if needed) in
-   **Project Settings → Environment Variables**.
+3. Add `MONGODB_URI`, `CLIENT_URL`, `BETTER_AUTH_URL`, `BETTER_AUTH_JWKS_URL` (if needed),
+   `STRIPE_SECRET_KEY`, and `STRIPE_CURRENCY` (if not `usd`) in **Project Settings →
+   Environment Variables**.
 4. Deploy. `vercel.json` routes all requests to the Express entry point.
 
-`index.js` exports the Express app for Vercel and only calls `listen()` when run directly. MongoDB
-connections are cached per serverless instance, and environment variables are read from the
-Vercel runtime just like `.env` locally.
+`index.js` exports the Express app for Vercel and only calls `listen()` when run directly. One
+MongoClient is cached on `globalThis` and reused across requests and warm serverless invocations.
+CORS always allows `http://localhost:3000` plus every origin in `CLIENT_URL`. Environment variables
+are read from the Vercel runtime just like `.env` locally.
 
 > Never commit `.env` or real credentials. Only `.env.example` belongs in version control.
 
@@ -303,6 +335,7 @@ Vercel runtime just like `.env` locally.
 | `mongodb`      | Official MongoDB driver                                          |
 | `jsonwebtoken` | JWT utilities available for app-issued tokens                    |
 | `jose`         | Verifies BetterAuth JWTs using its remote JWKS                   |
+| `stripe`       | Creates and verifies Stripe Checkout sessions                    |
 
 ## Related Repository
 
