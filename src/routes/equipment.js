@@ -85,6 +85,20 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+// Owners list all of their own equipment, including pending and rejected items.
+router.get('/my', verifyToken, verifyOwner, async (req, res, next) => {
+  try {
+    const items = await equipment()
+      .find({ ownerId: req.user.id })
+      .sort({ createdAt: -1, _id: -1 })
+      .toArray();
+
+    res.json(items.map(toPublicEquipment));
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Public for approved items; owners and admins can view other statuses too.
 router.get('/:id', verifyTokenOptional, async (req, res, next) => {
   try {
