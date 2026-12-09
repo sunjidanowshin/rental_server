@@ -225,6 +225,7 @@ const buildEquipmentQuery = (query) => {
       filter.$or = [
         { name: { $regex: pattern, $options: 'i' } },
         { location: { $regex: pattern, $options: 'i' } },
+        { category: { $regex: pattern, $options: 'i' } },
       ];
     }
   }
