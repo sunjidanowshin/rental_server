@@ -11,6 +11,7 @@ const toPublicUser = (user) => ({
   name: user.name || '',
   email: user.email || '',
   image: user.image ?? null,
+  photo: user.image ?? null,
   role: normalizeRole(user.role),
   emailVerified: Boolean(user.emailVerified),
   phone: user.phone ?? null,
