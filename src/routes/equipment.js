@@ -11,6 +11,7 @@ const {
 const { HttpError } = require('../utils/httpError');
 const {
   ADMIN_STATUSES,
+  EQUIPMENT_STATUSES,
   buildEquipmentQuery,
   normalizeStatus,
   parseEquipmentPayload,
@@ -90,6 +91,35 @@ router.get('/my', verifyToken, verifyOwner, async (req, res, next) => {
   try {
     const items = await equipment()
       .find({ ownerId: req.user.id })
+      .sort({ createdAt: -1, _id: -1 })
+      .toArray();
+
+    res.json(items.map(toPublicEquipment));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Admin view of every equipment item, regardless of approval status.
+router.get('/all', verifyToken, verifyAdmin, async (req, res, next) => {
+  try {
+    const filter = {};
+
+    if (typeof req.query.status === 'string' && req.query.status.trim()) {
+      const status = req.query.status.trim().toLowerCase();
+
+      if (!EQUIPMENT_STATUSES.includes(status)) {
+        throw new HttpError(
+          400,
+          `Status must be one of: ${EQUIPMENT_STATUSES.join(', ')}`
+        );
+      }
+
+      filter.status = status;
+    }
+
+    const items = await equipment()
+      .find(filter)
       .sort({ createdAt: -1, _id: -1 })
       .toArray();
 
