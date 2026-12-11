@@ -10,6 +10,10 @@ const {
 } = require('../middleware/auth');
 const { HttpError } = require('../utils/httpError');
 const {
+  BOOKED_BOOKING_FILTER,
+  groupBookedRanges,
+} = require('../utils/availability');
+const {
   ADMIN_STATUSES,
   EQUIPMENT_STATUSES,
   buildEquipmentQuery,
@@ -21,6 +25,7 @@ const {
 const router = express.Router();
 
 const equipment = () => getDB().collection('equipment');
+const bookings = () => getDB().collection('bookings');
 
 // Public equipment routes need a database connection on Vercel too,
 // where the server never calls app.listen().
@@ -124,6 +129,38 @@ router.get('/all', verifyToken, verifyAdmin, async (req, res, next) => {
       .toArray();
 
     res.json(items.map(toPublicEquipment));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Public: booked date ranges for paid or confirmed bookings.
+router.get('/:id/availability', verifyTokenOptional, async (req, res, next) => {
+  try {
+    const item = await findEquipment(req.params.id);
+
+    if (item.status !== 'approved') {
+      const canView = req.user?.role === 'admin' || req.user?.id === item.ownerId;
+
+      if (!canView) {
+        throw new HttpError(404, 'Equipment not found');
+      }
+    }
+
+    const rows = await bookings()
+      .find({
+        equipmentId: item._id.toString(),
+        ...BOOKED_BOOKING_FILTER,
+      })
+      .project({ rentalStartDate: 1, rentalEndDate: 1, requiredQuantity: 1 })
+      .sort({ rentalStartDate: 1 })
+      .toArray();
+
+    res.json({
+      equipmentId: item._id.toString(),
+      totalQuantity: Number(item.availableQuantity) || 0,
+      bookedRanges: groupBookedRanges(rows),
+    });
   } catch (error) {
     next(error);
   }
