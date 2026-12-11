@@ -7,7 +7,8 @@ admin/owner dashboards.
 
 ## Live URL
 
-- **API:** https://your-server.vercel.app _(update after deployment)_
+- **API:** https://rental-server-tan.vercel.app
+- **Client:** https://rental-client-pearl.vercel.app
 
 ## Tech Stack
 
@@ -164,6 +165,22 @@ npm start
 
 Runs the server without file watching (used in production).
 
+### API Tests
+
+With the client auth server running on `BETTER_AUTH_URL` (for example `npm run dev` in the client
+repository) and `MONGODB_URI` configured:
+
+```bash
+npm run test:api
+```
+
+The suite creates temporary BetterAuth accounts for the `customer`, `owner`, and `admin` roles,
+requests genuine BetterAuth JWTs from `/api/auth/token`, exercises every route (including `401` and
+`403` cases), and removes all temporary users and records when it finishes.
+
+Set `TEST_AUTH_MODE=fake` to start a local JWKS endpoint and sign test tokens locally when the
+BetterAuth client is not running; `TEST_AUTH_MODE=real` requires the real auth server.
+
 ## API
 
 All protected routes expect a BetterAuth JWT:
@@ -184,6 +201,7 @@ Authorization: Bearer <better-auth-jwt>
 | `GET`   | `/equipment/my`     | Owner                 | All of the owner's equipment, including pending/rejected |
 | `GET`   | `/equipment/all`    | Admin                 | Every equipment item; optional `?status=pending` |
 | `GET`   | `/equipment/:id`    | Public / owner / admin | Equipment details; pending items are visible only to their owner and admins |
+| `GET`   | `/equipment/:id/availability` | Public / owner / admin | Quantity and booked date ranges for an item |
 | `POST`  | `/equipment`        | Owner                 | Create equipment (starts as `pending`)       |
 | `PATCH` | `/equipment/:id`    | Owner of item / Admin | Update equipment details                     |
 | `PATCH` | `/equipment/:id/status` | Admin             | Approve or reject equipment                  |
@@ -213,6 +231,31 @@ Authorization: Bearer <better-auth-jwt>
 | `sort`       | `recent`, `price_asc`, `price_desc`                 | Recently added, price low to high, or price high to low |
 
 All filtering and sorting run in MongoDB; the client only sends query parameters.
+
+### Equipment Availability
+
+`GET /equipment/:id/availability` is public for approved equipment. Owners can read their own
+pending/rejected items and admins can read any item; everyone else receives `404`.
+
+```json
+{
+  "equipmentId": "665f…",
+  "totalQuantity": 2,
+  "bookedRanges": [
+    {
+      "rentalStartDate": "2027-01-10T00:00:00.000Z",
+      "rentalEndDate": "2027-01-12T00:00:00.000Z",
+      "quantity": 1
+    }
+  ]
+}
+```
+
+- `totalQuantity` is the equipment's `availableQuantity`.
+- `bookedRanges` contains bookings whose payment is `paid` or whose booking status is `confirmed`
+  or `active`; ranges with the same start and end date are grouped and their quantities summed.
+- The endpoint reports reservations, not a single "available now" flag. Checkout also considers
+  `pending` bookings so two customers cannot pay for the same units at the same time.
 
 ### Booking Pricing and Availability
 
@@ -258,6 +301,28 @@ Set `STRIPE_SECRET_KEY` in the server environment and optionally `STRIPE_CURRENC
 
 If Stripe session creation fails, the temporary pending booking is removed so it does not hold stock.
 
+### Checkout Error Responses
+
+`POST /bookings/checkout` (and `POST /bookings`) never returns a generic `500` for user input or
+availability problems:
+
+| Status | When it is returned |
+| ------ | ------------------- |
+| `400`  | Missing/invalid dates, end date before the start date, non-positive quantity, missing/short phone or address, quantity above the item's `availableQuantity`, invalid equipment id |
+| `401`  | Missing, malformed, expired, or incorrectly signed token |
+| `403`  | Authenticated user without the `customer` role |
+| `404`  | Equipment does not exist or is not approved |
+| `409`  | Requested quantity is unavailable for at least one day of the requested range |
+| `503`  | Stripe is not configured on the server |
+
+Availability errors include the remaining quantity, for example:
+
+```json
+{
+  "message": "Equipment is not available for the selected dates: only 1 of 2 unit(s) remain, but 2 were requested"
+}
+```
+
 Role middleware is exported from `src/middleware/auth.js`:
 
 - `verifyToken` — validates the BetterAuth JWT and loads the current user
@@ -280,7 +345,8 @@ rental_server/
 ├── index.js                    # Application entry point
 ├── scripts/
 │   ├── seedAdmin.js            # Creates/promotes the admin user
-│   └── seedEquipment.js        # Seeds 12 approved demo equipment items
+│   ├── seedEquipment.js        # Seeds 12 approved demo equipment items
+│   └── testApi.js              # End-to-end API suite with real role tokens
 ├── src/
 │   ├── app.js                  # Express app, CORS, middleware, routes
 │   ├── config/
@@ -298,6 +364,7 @@ rental_server/
 │   ├── services/
 │   │   └── bookings.js         # Shared booking validation and creation
 │   └── utils/
+│       ├── availability.js     # Reservation peak calculation and range grouping
 │       ├── booking.js          # Booking validation, pricing, serializer
 │       ├── equipment.js        # Validation, search/filter/sort, serializer
 │       ├── httpError.js        # HTTP error helper

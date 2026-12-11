@@ -7,7 +7,8 @@
     "start": "node index.js",
     "dev": "node --watch index.js",
     "seed:admin": "node scripts/seedAdmin.js",
-    "seed:equipment": "node scripts/seedEquipment.js"
+    "seed:equipment": "node scripts/seedEquipment.js",
+    "test:api": "node scripts/testApi.js"
   },
   "keywords": [
     "equipment-rental",
