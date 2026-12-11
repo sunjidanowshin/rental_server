@@ -80,7 +80,6 @@ router.post('/checkout', verifyToken, verifyRenter, async (req, res, next) => {
     try {
       session = await stripe.checkout.sessions.create({
         mode: 'payment',
-        payment_method_types: ['card'],
         customer_email: booking.customerEmail,
         client_reference_id: booking._id.toString(),
         line_items: [
@@ -107,7 +106,10 @@ router.post('/checkout', verifyToken, verifyRenter, async (req, res, next) => {
     } catch (error) {
       // Do not keep an unpaid booking holding inventory if Stripe fails.
       await bookings().deleteOne({ _id: booking._id });
-      throw error;
+      throw new HttpError(
+        Number.isInteger(error?.statusCode) ? error.statusCode : 502,
+        error?.message || 'Stripe could not create the checkout session'
+      );
     }
 
     await bookings().updateOne(
