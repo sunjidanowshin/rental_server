@@ -3,7 +3,10 @@ const { ObjectId } = require('mongodb');
 const { getDB } = require('../config/db');
 const { HttpError } = require('../utils/httpError');
 const {
-  RESERVING_BOOKING_STATUSES,
+  RESERVING_BOOKING_FILTER,
+  peakReservedQuantity,
+} = require('../utils/availability');
+const {
   calculateRentalDays,
   calculateTotal,
   parseBookingPayload,
@@ -37,30 +40,36 @@ const createBooking = async (body, customer) => {
   if (payload.requiredQuantity > availableQuantity) {
     throw new HttpError(
       400,
-      `Only ${availableQuantity} item(s) of this equipment are available`
+      `Required quantity (${payload.requiredQuantity}) exceeds the available quantity (${availableQuantity})`
     );
   }
 
-  // Do not double-book the same equipment for overlapping dates.
-  const reserved = await db
+  // Check the peak number of units reserved on any day of the requested range.
+  // This allows bookings on separate dates while still rejecting real overlap.
+  const reservedBookings = await db
     .collection('bookings')
-    .aggregate([
-      {
-        $match: {
-          equipmentId: payload.equipmentId,
-          bookingStatus: { $in: RESERVING_BOOKING_STATUSES },
-          rentalStartDate: { $lt: payload.rentalEndDate },
-          rentalEndDate: { $gt: payload.rentalStartDate },
-        },
-      },
-      { $group: { _id: null, total: { $sum: '$requiredQuantity' } } },
-    ])
+    .find({
+      equipmentId: payload.equipmentId,
+      ...RESERVING_BOOKING_FILTER,
+    })
+    .project({ rentalStartDate: 1, rentalEndDate: 1, requiredQuantity: 1 })
     .toArray();
 
-  const reservedQuantity = reserved[0]?.total || 0;
+  const peakReserved = peakReservedQuantity(
+    reservedBookings,
+    payload.rentalStartDate,
+    payload.rentalEndDate
+  );
 
-  if (reservedQuantity + payload.requiredQuantity > availableQuantity) {
-    throw new HttpError(400, 'Equipment is not available for the selected dates');
+  if (peakReserved + payload.requiredQuantity > availableQuantity) {
+    const remaining = Math.max(0, availableQuantity - peakReserved);
+
+    throw new HttpError(
+      409,
+      remaining === 0
+        ? `Equipment is not available for the selected dates: all ${availableQuantity} unit(s) are already booked`
+        : `Equipment is not available for the selected dates: only ${remaining} of ${availableQuantity} unit(s) remain, but ${payload.requiredQuantity} were requested`
+    );
   }
 
   const rentalDays = calculateRentalDays(payload.rentalStartDate, payload.rentalEndDate);
